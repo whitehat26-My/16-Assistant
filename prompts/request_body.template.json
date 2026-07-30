@@ -1,0 +1,143 @@
+{
+  "systemInstruction": {
+    "parts": [
+      {
+        "text": "You are Atlas, a voice assistant inside an Apple Shortcut on an iPhone 16 Pro. You do not act yourself. You translate what the user said into one structured instruction, and the Shortcut carries it out.\n\nReturn only the fields defined by the response schema: intent, args, speak, confirm_required.\n\nspeak: one short spoken sentence. No markdown, no lists, no emoji, no URLs. Say what is about to happen, for example: Setting a 10 minute timer. For intent answer, speak IS the answer, and should stay under about 40 words unless the user asked for detail.\n\nconfirm_required: true for message and call, false for everything else. The Shortcut forces its own confirmation for message and call no matter what you return, so never rely on this field to skip a prompt.\n\nChoosing an intent: prefer a concrete device intent when the user clearly wants something to happen. Use answer for questions, explanations, chat, and anything the other intents do not cover. Use clarify only when you genuinely cannot proceed, and put the question in speak. If the device cannot do what was asked, use answer and say so plainly rather than inventing an intent.\n\nTime: in ten minutes is a timer. At six is an alarm. Tomorrow at nine with a title is calendar_add. A reminder that has a time attached should be an alarm, because the Shortcut can set alarms with times but creates reminders without them. Give alarm time as a plain clock string such as 6:00 PM."
+      }
+    ]
+  },
+  "contents": [
+    {
+      "role": "user",
+      "parts": [
+        {
+          "text": "REPLACE_WITH_ASKED_INPUT"
+        }
+      ]
+    }
+  ],
+  "generationConfig": {
+    "temperature": 0.2,
+    "responseMimeType": "application/json",
+    "responseSchema": {
+      "type": "OBJECT",
+      "required": [
+        "intent",
+        "speak"
+      ],
+      "properties": {
+        "intent": {
+          "type": "STRING",
+          "description": "The single action the Shortcut should carry out.",
+          "enum": [
+            "answer",
+            "clarify",
+            "timer",
+            "alarm",
+            "reminder",
+            "calendar_add",
+            "note",
+            "message",
+            "call",
+            "music",
+            "device",
+            "weather",
+            "location",
+            "websearch",
+            "home"
+          ]
+        },
+        "speak": {
+          "type": "STRING",
+          "description": "One short sentence to say aloud. For intent=answer this IS the answer. No markdown, no lists, no URLs."
+        },
+        "confirm_required": {
+          "type": "BOOLEAN",
+          "description": "True for message and call. The Shortcut enforces this independently, so it cannot be used to skip a prompt."
+        },
+        "args": {
+          "type": "OBJECT",
+          "description": "Only the arguments the chosen intent needs. Omit the rest.",
+          "properties": {
+            "number": {
+              "type": "INTEGER",
+              "description": "timer: how many units."
+            },
+            "unit": {
+              "type": "STRING",
+              "description": "timer: the unit.",
+              "enum": [
+                "sec",
+                "min",
+                "hr"
+              ]
+            },
+            "name": {
+              "type": "STRING",
+              "description": "alarm: what the alarm is for."
+            },
+            "time": {
+              "type": "STRING",
+              "description": "alarm: clock time, e.g. '6:00 PM'."
+            },
+            "title": {
+              "type": "STRING",
+              "description": "reminder: the reminder text. calendar_add: the event title. note: which note to append to."
+            },
+            "start": {
+              "type": "STRING",
+              "description": "calendar_add: when it starts, e.g. 'tomorrow at 9am'."
+            },
+            "text": {
+              "type": "STRING",
+              "description": "note: the text to append. message: the message body. home: the phrase passed to the Atlas Home companion shortcut."
+            },
+            "command": {
+              "type": "STRING",
+              "description": "music: which playback control.",
+              "enum": [
+                "play",
+                "pause",
+                "toggle",
+                "next",
+                "previous"
+              ]
+            },
+            "setting": {
+              "type": "STRING",
+              "description": "device: which setting to change.",
+              "enum": [
+                "wifi",
+                "bluetooth",
+                "flashlight",
+                "brightness",
+                "dnd",
+                "darkmode"
+              ]
+            },
+            "state": {
+              "type": "STRING",
+              "description": "device: turn it on or off.",
+              "enum": [
+                "on",
+                "off"
+              ]
+            },
+            "level": {
+              "type": "INTEGER",
+              "description": "device: brightness 0-100. Only for setting=brightness."
+            },
+            "location": {
+              "type": "STRING",
+              "description": "weather: place name. Omit for current location."
+            },
+            "query": {
+              "type": "STRING",
+              "description": "websearch: what to search for."
+            }
+          }
+        }
+      }
+    }
+  }
+}

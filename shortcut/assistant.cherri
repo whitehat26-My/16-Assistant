@@ -1,0 +1,366 @@
+/*
+    Atlas — a voice assistant for iPhone, as an Apple Shortcut.
+
+    Flow:  ask  ->  Gemini  ->  parse  ->  dispatch  ->  confirm  ->  act  ->  speak
+
+    Written in Cherri (https://cherrilang.org) so the Shortcut can be built
+    from source on Linux. Compile with build/build.sh.
+
+    Two things in here are deliberate and easy to break by "tidying":
+
+      1. The dispatch below is a flat list of `if` statements rather than a
+         nested if/else chain. iOS 18 has no `Otherwise If`, and a 15-deep
+         nest is unreadable both here and in the Shortcuts editor. Flat costs
+         a few wasted comparisons and is worth it.
+
+      2. `message` and `call` re-check the intent and confirm on the device,
+         instead of trusting `confirm_required` from the model. A model that
+         returns the wrong flag must not be able to text someone silently.
+*/
+
+#define name Atlas
+#define glyph robot
+#define color blue
+
+#include 'actions/web'
+#include 'actions/scripting'
+#include 'actions/text'
+#include 'actions/calendar'
+#include 'actions/settings'
+#include 'actions/location'
+#include 'actions/music'
+#include 'actions/contacts'
+#include 'actions/sharing'
+#include 'actions/documents'
+#include 'actions/shortcuts'
+
+// Actions Cherri does not define. The parameter keys are the ones Shortcuts
+// itself uses. If either of these two misbehaves, see docs/TROUBLESHOOTING.md
+// - they are the only actions here that could not be verified against a real
+// device before shipping.
+//
+// Keep these as line comments. A /* block comment */ directly above an
+// `action` definition makes Cherri 1.3.2 misparse the identifier, and a blank
+// line must follow each definition or it swallows the next statement.
+
+action 'is.workflow.actions.addnewreminder' addReminder(text title: 'WFReminderTitle')
+
+action 'is.workflow.actions.addnewevent' addEvent(text title: 'WFCalendarItemTitle', variable startDate: 'WFCalendarItemStartDate')
+
+
+/* ------------------------------------------------------------------ */
+/* 0. Your key                                                         */
+/* ------------------------------------------------------------------ */
+
+/*
+    Paste your free Google Gemini API key here, or edit it on the phone: it is
+    the very first "Text" action in the Shortcut. Get one, no card required,
+    at https://aistudio.google.com/apikey
+
+    Import questions would have been nicer, but Shortcuts cannot use an import
+    question as a value inside a dictionary, which is where the key has to go.
+*/
+@geminiKey = "PASTE_YOUR_KEY_HERE"
+
+/* ------------------------------------------------------------------ */
+/* 1. Capture                                                          */
+/* ------------------------------------------------------------------ */
+
+/*
+    Invoked from Siri this speaks the prompt and listens for a spoken reply.
+    Tapped from the Action Button it shows a text field. Same action, the
+    system picks the surface.
+*/
+@userText = prompt("What can I do for you?")
+
+/* ------------------------------------------------------------------ */
+/* 2. Think                                                            */
+/* ------------------------------------------------------------------ */
+
+/*
+    No literal braces in this string: Cherri reads { } as variable
+    interpolation. The response *shape* is enforced by responseSchema below,
+    not by describing JSON here, so nothing is lost.
+*/
+@systemPrompt = "You are Atlas, a voice assistant inside an Apple Shortcut on an iPhone 16 Pro. You do not act yourself. You translate what the user said into one structured instruction, and the Shortcut carries it out.
+
+Return only the fields defined by the response schema: intent, args, speak, confirm_required.
+
+speak: one short spoken sentence. No markdown, no lists, no emoji, no URLs. Say what is about to happen, for example: Setting a 10 minute timer. For intent answer, speak IS the answer, and should stay under about 40 words unless the user asked for detail.
+
+confirm_required: true for message and call, false for everything else. The Shortcut forces its own confirmation for message and call no matter what you return, so never rely on this field to skip a prompt.
+
+Choosing an intent: prefer a concrete device intent when the user clearly wants something to happen. Use answer for questions, explanations, chat, and anything the other intents do not cover. Use clarify only when you genuinely cannot proceed, and put the question in speak. If the device cannot do what was asked, use answer and say so plainly rather than inventing an intent.
+
+Time: in ten minutes is a timer. At six is an alarm. Tomorrow at nine with a title is calendar_add. A reminder that has a time attached should be an alarm, because the Shortcut can set alarms with times but creates reminders without them. Give alarm time as a plain clock string such as 6:00 PM."
+
+/*
+    gemini-2.5-flash-lite has the most generous documented free-tier daily
+    limit. Google reshuffled the free tier twice in 2026, so if you get a 404
+    on the model name this is the one line to change — see README.
+*/
+@response = jsonRequest("https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-lite:generateContent", 'POST', {
+    "systemInstruction": {
+        "parts": [ { "text": "{systemPrompt}" } ]
+    },
+    "contents": [
+        {
+            "role": "user",
+            "parts": [ { "text": "{userText}" } ]
+        }
+    ],
+    "generationConfig": {
+        "temperature": 0.2,
+        "responseMimeType": "application/json",
+        "responseSchema": {
+            "type": "OBJECT",
+            "required": ["intent", "speak"],
+            "properties": {
+                "intent": {
+                    "type": "STRING",
+                    "enum": ["answer","clarify","timer","alarm","reminder","calendar_add","note","message","call","music","device","weather","location","websearch","home"]
+                },
+                "speak": { "type": "STRING" },
+                "confirm_required": { "type": "BOOLEAN" },
+                "args": {
+                    "type": "OBJECT",
+                    "properties": {
+                        "number":   { "type": "INTEGER" },
+                        "unit":     { "type": "STRING", "enum": ["sec","min","hr"] },
+                        "name":     { "type": "STRING" },
+                        "time":     { "type": "STRING" },
+                        "title":    { "type": "STRING" },
+                        "start":    { "type": "STRING" },
+                        "text":     { "type": "STRING" },
+                        "command":  { "type": "STRING", "enum": ["play","pause","toggle","next","previous"] },
+                        "setting":  { "type": "STRING", "enum": ["wifi","bluetooth","flashlight","brightness","dnd","darkmode"] },
+                        "state":    { "type": "STRING", "enum": ["on","off"] },
+                        "level":    { "type": "INTEGER" },
+                        "location": { "type": "STRING" },
+                        "query":    { "type": "STRING" }
+                    }
+                }
+            }
+        }
+    }
+}, {
+    "x-goog-api-key": "{geminiKey}",
+    "Content-Type": "application/json"
+})
+
+/* ------------------------------------------------------------------ */
+/* 3. Parse                                                            */
+/* ------------------------------------------------------------------ */
+
+/*
+    responseSchema guarantees parts[0].text is bare JSON, so there is no
+    markdown fence to strip here. That is the whole reason this project uses
+    Gemini rather than a chat-style endpoint.
+*/
+@planText = getValue(response, "candidates.0.content.parts.0.text")
+@plan = getDictionary(planText)
+
+@intent = getValue(plan, "intent")
+@speakText = getValue(plan, "speak")
+@args = getValue(plan, "args")
+
+/* ------------------------------------------------------------------ */
+/* 4. Dispatch                                                         */
+/* ------------------------------------------------------------------ */
+
+/* --- Talk ---------------------------------------------------------- */
+
+if intent == "answer" {
+    speak(speakText)
+}
+
+if intent == "clarify" {
+    speak(speakText)
+}
+
+/* --- Time ---------------------------------------------------------- */
+
+if intent == "timer" {
+    speak(speakText)
+    @timerAmount = getValue(args, "number")
+    @timerUnit = getValue(args, "unit")
+
+    /* The unit is a compile-time enum in Shortcuts, so it has to branch. */
+    if timerUnit == "sec" {
+        startTimer(timerAmount, 'sec')
+    }
+    if timerUnit == "hr" {
+        startTimer(timerAmount, 'hr')
+    }
+    if timerUnit != "sec" && timerUnit != "hr" {
+        startTimer(timerAmount)
+    }
+}
+
+if intent == "alarm" {
+    speak(speakText)
+    @alarmName = getValue(args, "name")
+    @alarmTime = getValue(args, "time")
+    createAlarm(alarmName, alarmTime)
+}
+
+/* --- Capture ------------------------------------------------------- */
+
+if intent == "reminder" {
+    speak(speakText)
+    @reminderTitle = getValue(args, "title")
+    addReminder(reminderTitle)
+}
+
+if intent == "calendar_add" {
+    speak(speakText)
+    @eventTitle = getValue(args, "title")
+    @eventStartText = getValue(args, "start")
+    @eventStart = date("{eventStartText}")
+    addEvent(eventTitle, eventStart)
+}
+
+if intent == "note" {
+    speak(speakText)
+    @noteTitle = getValue(args, "title")
+    @noteBody = getValue(args, "text")
+    appendNote(noteTitle, noteBody)
+}
+
+/* --- Reaching other people: always confirmed on-device -------------- */
+
+/*
+    The recipient is picked here rather than resolved from a name the model
+    heard. Voice recognition mishears names; this makes texting the wrong
+    person structurally impossible rather than merely unlikely.
+*/
+if intent == "message" {
+    @messageBody = getValue(args, "text")
+    @messageTo = selectContact()
+    confirm("Send this message?
+
+{messageBody}", "Atlas")
+    sendMessage(messageTo, messageBody, false)
+    speak("Sent.")
+}
+
+if intent == "call" {
+    @callTo = selectContact()
+    confirm("Place this call?", "Atlas")
+    call(callTo)
+}
+
+/* --- Media --------------------------------------------------------- */
+
+if intent == "music" {
+    speak(speakText)
+    @musicCommand = getValue(args, "command")
+
+    if musicCommand == "play" {
+        play()
+    }
+    if musicCommand == "pause" {
+        pause()
+    }
+    if musicCommand == "toggle" {
+        togglePlayPause()
+    }
+    if musicCommand == "next" {
+        skipFwd()
+    }
+    if musicCommand == "previous" {
+        skipBack()
+    }
+}
+
+/* --- Device -------------------------------------------------------- */
+
+if intent == "device" {
+    speak(speakText)
+    @deviceSetting = getValue(args, "setting")
+    @deviceState = getValue(args, "state")
+
+    if deviceSetting == "wifi" {
+        if deviceState == "off" {
+            setWifi(false)
+        }
+        if deviceState != "off" {
+            setWifi(true)
+        }
+    }
+
+    if deviceSetting == "bluetooth" {
+        if deviceState == "off" {
+            setBluetooth(false)
+        }
+        if deviceState != "off" {
+            setBluetooth(true)
+        }
+    }
+
+    if deviceSetting == "flashlight" {
+        if deviceState == "off" {
+            setLEDFlash(false)
+        }
+        if deviceState != "off" {
+            setLEDFlash(true)
+        }
+    }
+
+    if deviceSetting == "brightness" {
+        @brightnessLevel = getValue(args, "level")
+        setBrightness(brightnessLevel)
+    }
+
+    if deviceSetting == "dnd" {
+        if deviceState == "off" {
+            DNDOff()
+        }
+        if deviceState != "off" {
+            DNDOn()
+        }
+    }
+
+    if deviceSetting == "darkmode" {
+        if deviceState == "off" {
+            lightMode()
+        }
+        if deviceState != "off" {
+            darkMode()
+        }
+    }
+}
+
+/* --- Information --------------------------------------------------- */
+
+if intent == "weather" {
+    @weatherNow = getCurrentWeather()
+    @weatherTemp = getWeatherDetail(weatherNow, 'Temperature')
+    @weatherCond = getWeatherDetail(weatherNow, 'Condition')
+    speak("It is {weatherTemp} and {weatherCond}.")
+}
+
+if intent == "location" {
+    @hereNow = getCurrentLocation()
+    speak(speakText)
+    show(hereNow)
+}
+
+if intent == "websearch" {
+    speak(speakText)
+    @searchQuery = getValue(args, "query")
+    searchWeb('Google', searchQuery)
+}
+
+/* --- Home ---------------------------------------------------------- */
+
+/*
+    HomeKit scene and accessory names only exist inside your own home, so they
+    cannot be baked in from outside it. Atlas hands the phrase to a small
+    companion shortcut you build once — see BUILD_GUIDE.md.
+*/
+if intent == "home" {
+    speak(speakText)
+    @homePhrase = getValue(args, "text")
+    run("Atlas Home", homePhrase)
+}

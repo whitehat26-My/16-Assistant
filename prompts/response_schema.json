@@ -1,0 +1,76 @@
+{
+  "_comment": [
+    "Gemini responseSchema. Sent as generationConfig.responseSchema so the",
+    "model is constrained by decoding, not by persuasion — the reply is",
+    "always parseable JSON with no markdown fence to strip.",
+    "",
+    "This must stay in sync with prompts/system_prompt.md and the dispatch",
+    "chain in shortcut/assistant.cherri. build/validate.py enforces that.",
+    "",
+    "Gemini uses UPPERCASE type names (OBJECT, STRING, ...), not the",
+    "lowercase names used by JSON Schema proper."
+  ],
+
+  "type": "OBJECT",
+  "required": ["intent", "speak"],
+  "properties": {
+    "intent": {
+      "type": "STRING",
+      "description": "The single action the Shortcut should carry out.",
+      "enum": [
+        "answer",
+        "clarify",
+        "timer",
+        "alarm",
+        "reminder",
+        "calendar_add",
+        "note",
+        "message",
+        "call",
+        "music",
+        "device",
+        "weather",
+        "location",
+        "websearch",
+        "home"
+      ]
+    },
+
+    "speak": {
+      "type": "STRING",
+      "description": "One short sentence to say aloud. For intent=answer this IS the answer. No markdown, no lists, no URLs."
+    },
+
+    "confirm_required": {
+      "type": "BOOLEAN",
+      "description": "True for message and call. The Shortcut enforces this independently, so it cannot be used to skip a prompt."
+    },
+
+    "args": {
+      "type": "OBJECT",
+      "description": "Only the arguments the chosen intent needs. Omit the rest.",
+      "properties": {
+        "number":   { "type": "INTEGER", "description": "timer: how many units." },
+        "unit":     { "type": "STRING", "description": "timer: the unit.", "enum": ["sec", "min", "hr"] },
+
+        "name":     { "type": "STRING", "description": "alarm: what the alarm is for." },
+        "time":     { "type": "STRING", "description": "alarm: clock time, e.g. '6:00 PM'." },
+
+        "title":    { "type": "STRING", "description": "reminder: the reminder text. calendar_add: the event title. note: which note to append to." },
+        "start":    { "type": "STRING", "description": "calendar_add: when it starts, e.g. 'tomorrow at 9am'." },
+
+        "text":     { "type": "STRING", "description": "note: the text to append. message: the message body. home: the phrase passed to the Atlas Home companion shortcut." },
+
+        "command":  { "type": "STRING", "description": "music: which playback control.", "enum": ["play", "pause", "toggle", "next", "previous"] },
+
+        "setting":  { "type": "STRING", "description": "device: which setting to change.", "enum": ["wifi", "bluetooth", "flashlight", "brightness", "dnd", "darkmode"] },
+        "state":    { "type": "STRING", "description": "device: turn it on or off.", "enum": ["on", "off"] },
+        "level":    { "type": "INTEGER", "description": "device: brightness 0-100. Only for setting=brightness." },
+
+        "location": { "type": "STRING", "description": "weather: place name. Omit for current location." },
+
+        "query":    { "type": "STRING", "description": "websearch: what to search for." }
+      }
+    }
+  }
+}

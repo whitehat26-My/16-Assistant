@@ -1,0 +1,29 @@
+# ---------------------------------------------------------------------------
+# Secrets. Never commit a real API key.
+# ---------------------------------------------------------------------------
+*.key
+.env
+.env.*
+secrets.json
+config.local.*
+**/apikey*
+**/api_key*
+
+# Signed shortcuts may embed a personal key if you signed them after
+# answering the import question. Keep only the unsigned build in git.
+*_signed.shortcut
+
+# ---------------------------------------------------------------------------
+# Build noise
+# ---------------------------------------------------------------------------
+*.plist
+!shortcut/*.shortcut
+build/tmp/
+__pycache__/
+*.pyc
+
+# ---------------------------------------------------------------------------
+# OS noise
+# ---------------------------------------------------------------------------
+.DS_Store
+Thumbs.db
